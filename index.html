@@ -90,7 +90,7 @@ textarea{overflow:hidden;resize:none}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
 <script>
 const editor=document.getElementById('writing'), lamp=document.getElementById('lamp'), beam=document.getElementById('beam'), statusLine=document.getElementById('status'), msg=document.getElementById('message');
 const KEY='la-lampara-texto-personal-v2';
@@ -164,20 +164,41 @@ $('pdfBtn').onclick=()=>{
 let turno=0;
 $('closePdf').onclick=()=>{turno++;$('pdfBox').hidden=true;$('pdfBox').textContent='';followLamp()};
 async function abrirEpub(f,n,box){
- if(!window.JSZip)return box.textContent='Necesitas internet para abrir EPUB.';
+ if(!window.JSZip)return box.textContent='No se pudo cargar el lector EPUB.';
  box.textContent='Abriendo…';
  try{
   const zip=await JSZip.loadAsync(await f.arrayBuffer());
-  const xml=async(r,t)=>new DOMParser().parseFromString(await zip.file(r).async('string'),t||'application/xml');
-  const opf=(await xml('META-INF/container.xml')).querySelector('rootfile').getAttribute('full-path');
-  const doc=await xml(opf), dir=opf.slice(0,opf.lastIndexOf('/')+1), items={};
-  doc.querySelectorAll('manifest > item').forEach(i=>items[i.getAttribute('id')]=i.getAttribute('href'));
+  const xml=async(r,t)=>{
+   r=decodeURIComponent(r).replace(/^\/+/,'');
+   let file=zip.file(r);
+   if(!file){
+    const found=Object.keys(zip.files).find(p=>p.toLowerCase()===r.toLowerCase());
+    file=found?zip.file(found):null;
+   }
+   if(!file)return null;
+   return new DOMParser().parseFromString(await file.async('string'),t||'application/xml');
+  };
+  const container=await xml('META-INF/container.xml');
+  if(!container)return box.textContent='Este EPUB no contiene su archivo de metadatos.';
+  const rootfile=container.getElementsByTagName('rootfile')[0]||container.querySelector('rootfile');
+  if(!rootfile)return box.textContent='No se pudo localizar el contenido de este EPUB.';
+  const opf=rootfile.getAttribute('full-path');
+  const doc=await xml(opf,'application/xml');
+  if(!doc)return box.textContent='No se pudo leer el contenido de este EPUB.';
+  const dir=opf.slice(0,opf.lastIndexOf('/')+1), items={};
+  Array.from(doc.getElementsByTagName('*')).filter(i=>i.localName==='item').forEach(i=>items[i.getAttribute('id')]=i.getAttribute('href'));
   const texto=document.createElement('div');texto.className='libro';
-  for(const ref of doc.querySelectorAll('spine > itemref')){
-   const ruta=new URL(items[ref.getAttribute('idref')],'http://x/'+dir).pathname.slice(1);
-   const cap=await xml(decodeURIComponent(ruta),'text/html');
-   cap.body.querySelectorAll('script,style').forEach(x=>x.remove());
-   cap.body.querySelectorAll('p,h1,h2,h3,h4,li,div,br,blockquote').forEach(x=>x.after('\n'));
+  const spineItems=Array.from(doc.getElementsByTagName('*')).filter(i=>i.localName==='itemref');
+  for(const ref of spineItems){
+   const id=ref.getAttribute('idref');
+   const href=items[id];
+   if(!href)continue;
+   let ruta=href;
+   if(!href.match(/^https?:/)){ruta=(dir+href).replace(/\/[^/]+\/\.\.\//g,'/').replace(/^\.\//,'')}
+   const cap=await xml(ruta,'text/html');
+   if(!cap||!cap.body)continue;
+   cap.body.querySelectorAll('script,style,nav').forEach(x=>x.remove());
+   cap.body.querySelectorAll('p,h1,h2,h3,h4,li,div,br,blockquote').forEach(x=>x.append('\n'));
    const t=cap.body.textContent.replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n\n').trim();
    if(t){const p=document.createElement('p');p.textContent=t;texto.append(p)}
   }
