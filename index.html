@@ -49,6 +49,7 @@ textarea{overflow:hidden;resize:none}
 .rail{bottom:auto;top:calc(100vh - 110px);transition:top .16s ease}
 .zen .top,.zen .toolbar,.zen .rail,.zen .status,.zen h1,.zen .instructions,.zen .note{display:none}
 .zen main{padding:8vh 0 200px}
+#pdfBox .libro{text-align:left;font:18px/1.8 Georgia,serif;white-space:pre-wrap}
 </style>
 </head>
 <body>
@@ -59,8 +60,8 @@ textarea{overflow:hidden;resize:none}
 <button class="color" data-p="crema" style="background:#f4ead2" aria-label="Papel crema"></button>
 <button class="color" data-p="rosa" style="background:#f3dcda" aria-label="Papel rosa"></button>
 <button class="color" data-p="menta" style="background:#d8eadc" aria-label="Papel menta"></button>
-<label class="pill">Abrir PDF<input type="file" id="file" accept="application/pdf" hidden></label>
-<button class="pill" id="closePdf">Cerrar PDF</button>
+<label class="pill">Abrir PDF o EPUB<input type="file" id="file" accept=".pdf,.epub,application/pdf,application/epub+zip" hidden></label>
+<button class="pill" id="closePdf">Cerrar libro</button>
 <button class="pill" id="soundBtn">Sonido: sí</button>
 <button class="pill" id="fullBtn">Ampliar</button>
 <input type="email" id="email" placeholder="Correo de destino" aria-label="Correo de destino">
@@ -89,6 +90,7 @@ textarea{overflow:hidden;resize:none}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 const editor=document.getElementById('writing'), lamp=document.getElementById('lamp'), beam=document.getElementById('beam'), statusLine=document.getElementById('status'), msg=document.getElementById('message');
 const KEY='la-lampara-texto-personal-v2';
@@ -161,8 +163,32 @@ $('pdfBtn').onclick=()=>{
 };
 let turno=0;
 $('closePdf').onclick=()=>{turno++;$('pdfBox').hidden=true;$('pdfBox').textContent='';followLamp()};
+async function abrirEpub(f,n,box){
+ if(!window.JSZip)return box.textContent='Necesitas internet para abrir EPUB.';
+ box.textContent='Abriendo…';
+ try{
+  const zip=await JSZip.loadAsync(await f.arrayBuffer());
+  const xml=async(r,t)=>new DOMParser().parseFromString(await zip.file(r).async('string'),t||'application/xml');
+  const opf=(await xml('META-INF/container.xml')).querySelector('rootfile').getAttribute('full-path');
+  const doc=await xml(opf), dir=opf.slice(0,opf.lastIndexOf('/')+1), items={};
+  doc.querySelectorAll('manifest > item').forEach(i=>items[i.getAttribute('id')]=i.getAttribute('href'));
+  const texto=document.createElement('div');texto.className='libro';
+  for(const ref of doc.querySelectorAll('spine > itemref')){
+   const ruta=new URL(items[ref.getAttribute('idref')],'http://x/'+dir).pathname.slice(1);
+   const cap=await xml(decodeURIComponent(ruta),'text/html');
+   cap.body.querySelectorAll('script,style').forEach(x=>x.remove());
+   cap.body.querySelectorAll('p,h1,h2,h3,h4,li,div,br,blockquote').forEach(x=>x.after('\n'));
+   const t=cap.body.textContent.replace(/[ \t]+/g,' ').replace(/\n\s*\n+/g,'\n\n').trim();
+   if(t){const p=document.createElement('p');p.textContent=t;texto.append(p)}
+  }
+  if(n!==turno)return;
+  box.textContent='';box.append(texto);box.scrollTop=0;
+ }catch(err){if(n===turno)box.textContent='No se pudo abrir este EPUB. Puede estar dañado o protegido.'}
+ followLamp();
+}
 $('file').onchange=async e=>{
  const f=e.target.files[0];if(!f)return;
+ if(/\.epub$/i.test(f.name)){const caja=$('pdfBox');caja.hidden=false;e.target.value='';return abrirEpub(f,++turno,caja)}
  if(!window.pdfjsLib)return toast('Necesitas internet para abrir PDF.');
  const n=++turno,box=$('pdfBox');box.hidden=false;box.textContent='Abriendo…';
  try{const doc=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;
